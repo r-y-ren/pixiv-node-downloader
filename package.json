@@ -1,0 +1,21 @@
+{
+  "name": "pixiv-node-downloader",
+  "version": "1.0.0",
+  "private": true,
+  "description": "从 PixivBatchDownloader 浏览器插件移植出的独立 Node.js 批量下载脚本",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js",
+    "setup": "node setup.js",
+    "download": "node main.js",
+    "server": "node server.js",
+    "pack:mobile": "node pack-mobile.js"
+  },
+  "dependencies": {
+    "undici": "^7.28.0"
+  }
+}

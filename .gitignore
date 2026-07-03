@@ -1,0 +1,12 @@
+# 本地敏感配置：由 `npm run setup` 向导生成，包含 Cookie、代理地址等，不应提交到版本库
+.env.local
+
+# 依赖目录
+node_modules/
+
+# 下载产物：体积大且因人而异，不需要进版本库
+downloads/
+
+# 打包脚本（npm run pack:mobile）生成的产物，属于构建输出，不需要进版本库
+dist-mobile/
+pixiv-node-downloader-mobile.zip
