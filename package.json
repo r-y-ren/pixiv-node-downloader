@@ -11,8 +11,12 @@
   "scripts": {
     "start": "node app.js",
     "setup": "node setup.js",
+    "login": "node app.js login",
+    "check": "node app.js check",
+    "web-setup": "node app.js web-setup",
     "download": "node main.js",
     "server": "node server.js",
+    "test": "node --test",
     "pack:mobile": "node pack-mobile.js"
   },
   "dependencies": {
