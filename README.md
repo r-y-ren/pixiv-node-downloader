@@ -1,7 +1,6 @@
 # Pixiv Node.js 批量下载脚本 —— 使用说明与故障排查
 
-本文档配合 `node-downloader/` 目录下的 `app.js`（一体化入口）、`config.js`、`main.js`、`server.js`、`setup.js` 使用，涵盖：
-一行命令启动的引导式用法、运行前必须确认的网络环境、需要修改的参数、以及各种报错的原因和解决方式。
+本文档配合项目根目录下的 `app.js`（一体化入口）、`config.js`、`auth.js`、`main.js`、`server.js`、`setup.js`、`web-setup.js` 使用，支持 **Refresh Token（Pixiv App API）优先 + Cookie（网页版接口）自动降级** 双凭证架构，并针对 Android Termux 优化了配置与输入体验。
 
 ---
 
@@ -9,57 +8,56 @@
 
 **首次使用 / 日常使用都只需要这一行命令**，参数设置和功能使用已经整合在一起，跟着提示走即可：
 
-```powershell
-cd node-downloader
-npm install     # 首次使用需要先安装依赖（undici，用于代理支持），只需执行一次
-npm start       # 唯一需要记住的命令：配置向导 + 功能菜单 都在这里面
+```bash
+npm install     # 首次使用安装依赖（仅依赖 undici，用于代理支持），只需执行一次
+npm start       # 唯一需要记住的命令：配置引导 + 功能菜单都在这里面
 ```
 
-`npm start` 背后运行的是 `app.js`，它会自动完成下面这套流程，不需要你区分「配置」和「使用」两个步骤：
+`npm start` 背后运行的是 `app.js`，它会自动完成下面这套流程：
 
-1. **自动检测配置**：如果还没配置过 Cookie（或 Cookie 已失效/格式不对），会自动引导你先完成「配置向导」（依次询问 Cookie、代理、下载目录等 8 项，见下表，都有默认值，直接回车即可保留）。
-2. **展示功能菜单**：配置就绪后自动进入菜单，按数字选择：
+1. **自动检测配置（二选一引导）**：如果还没配置有效凭证，会让你选择：
+   - **1. 命令行向导配置**：支持输入 `Refresh Token`（推荐，支持 `@login`）、`Cookie` / 短 `PHPSESSID`，以及 Termux 无截断语法 `@clip` / `@file:<路径>`。
+   - **2. 网页快速配置（Termux 强推）**：临时启动带一次性 8 位随机 PIN 的本机/局域网网页，用手机浏览器或同 Wi-Fi 电脑浏览器打开直接粘贴保存，彻底避开 Termux 终端长文本粘贴截断。
+2. **保存即热更新**：无论命令行还是网页保存，配置写入 `.env.local` 后**立即在当前进程内存生效**（包括代理切换/清空），无需退出重启。
+3. **展示功能菜单**：
    ```
-   1. 下载画师作品（输入 UID，命令行直接下载）
-   2. 启动 Web API 服务（供快捷指令/远程调用）
-   3. 重新配置参数（Cookie、代理、并发数等）
-   4. 退出
+   1. 下载画师作品（自动优先 Refresh Token，不可用时降级 Cookie）
+   2. 快速更新凭证（命令行粘贴 / @clip / @file / @login）
+   3. 网页配置凭证（手机浏览器或局域网电脑打开，避免 Termux 粘贴失败）
+   4. 检测当前登录状态（检查 Refresh Token 与 Cookie 可用性）
+   5. 启动 Web API 服务（供快捷指令/远程调用）
+   6. 完整重新配置参数（代理、目录、并发数等全部选项）
+   7. 退出
    ```
-   选 `1` 后再输入一次画师 UID 就会立刻开始下载；选 `3` 可以随时回到配置向导修改参数（原有值会作为默认值展示，直接回车即保留，不用全部重填）；下载完成后会自动回到菜单，可以连续下载多个画师而不用重新启动程序。
 
 配置内容会自动保存到本地的 `.env.local` 文件（**不会被 Git 追踪**，已写入 `.gitignore`），之后每次 `npm start` 都会自动读取，**不需要重复输入任何参数**。
 
-| 向导步骤 | 对应参数 | 默认值 |
-|---|---|---|
-| 1 | Cookie | 必填，未配置前会一直追问直到输入有效值 |
-| 2 | 代理 | 先问是否需要代理，需要则继续输入地址 |
-| 3 | 下载保存目录 | `./downloads` |
-| 4 | 最大并发数 | `5` |
-| 5 | 失败重试次数 | `3` |
-| 6 | 429 限流等待时间 | `15000` 毫秒 |
-| 7 | Web 服务端口（仅菜单选 2 / `server.js` 需要） | `3000` |
-| 8 | API 鉴权 Token（仅菜单选 2 / `server.js` 需要） | 留空不校验 |
+### 双凭证自动降级机制
 
-### 不想进菜单，想一步到位？（给熟悉命令行的用户）
+脚本支持同时配置 `PIXIV_REFRESH_TOKEN` 和 `PIXIV_COOKIE`（二选一即可运行，同时配置最稳妥）：
 
-```powershell
-node app.js 123456     # 未配置会先引导配置，配置完直接下载 UID 123456，不进菜单
-node app.js server     # 未配置会先引导配置，配置完直接启动 Web 服务，不进菜单
-node app.js setup      # 只进入配置向导，不做其他事
+1. **优先使用 `PIXIV_REFRESH_TOKEN`（Pixiv App API）**：
+   - `refresh_token` 长期有效，每次运行自动刷新短期 `access_token`（若 Pixiv 返回轮换新 Token 会自动更新）。
+   - App API 拉取作品列表时直接携带原图地址，减少大量单作品请求，速度更快、更不易触发 429 限流。
+2. **鉴权失败自动降级到 `PIXIV_COOKIE`（网页版 ajax 接口）**：
+   - 当 `refresh_token` 未配置或真正发生鉴权失效（如 `invalid_grant` / 连续 HTTP 401）时，若配置了有效 Cookie，脚本会打印明确提示并自动切换到 Cookie 网页通道完成下载。
+   - 当遇到网络/代理不通（`fetch failed`）或 429 限流时，脚本不会误判为 Token 失效，而是直接提示网络或限流原因。
+
+### 常用快捷命令
+
+```bash
+node app.js 123456     # 未配置会先引导配置，配置完直接下载 UID 123456
+npm run login          # OAuth2 PKCE 引导获取长期 Refresh Token
+npm run check          # 检测当前 Refresh Token 与 Cookie 可用性
+npm run web-setup      # 直接启动临时网页配置页（带一次性 PIN）
+npm run setup          # 进入完整命令行配置向导
+npm run server         # 直接以非交互方式启动 Web API 服务（含 /setup）
+npm run download -- 123456  # 直接调用底层 main.js
+npm test               # 运行全量离线单元测试（node --test）
 node app.js -h         # 查看命令行帮助
 ```
 
-### 更底层的单独脚本（了解原理 / 自动化脚本调用时可用）
-
-`app.js` 内部就是把下面几个脚本组合了起来，如果你只想单独使用某一个也完全可以：
-
-```powershell
-npm run setup       # 等价于 node app.js setup，只跑配置向导
-npm run download    # 等价于 node main.js <UID>，命令行直接下载（不带 UID 会打印用法）
-npm run server       # 等价于 node app.js server，直接启动 Web 服务
-```
-
-不想用交互式向导，想手动管理配置文件？也可以直接复制 `.env.example` 为 `.env.local` 手动填写，或直接设置环境变量（见第二节）。
+不想用向导，也可以直接复制 `.env.example` 为 `.env.local` 手动填写，或直接通过环境变量注入（见第二节）。
 
 ---
 
@@ -102,14 +100,15 @@ PROXY: process.env.PIXIV_PROXY || 'http://127.0.0.1:7890',
 
 | 环境变量 | 是否必填 | 说明 |
 |---|---|---|
-| `PIXIV_COOKIE` | **必填** | 登录后的完整 Cookie 字符串，用于获取原图授权和 R18 作品。获取方式：浏览器登录 pixiv.net → F12 → Network 面板 → 任选一个发往 `www.pixiv.net` 的请求 → 复制 Request Headers 里的 `Cookie` 字段完整内容。**切勿把真实 Cookie 写进 `config.js` 或提交到 Git，只应该出现在本地的 `.env.local` 里**。Cookie 有过期时间，过期后需要重新运行 `npm run setup` 或更新 `.env.local`。 |
-| `PIXIV_PROXY` | 视网络环境而定 | 见「一、网络环境」。中国大陆网络环境下几乎必填。 |
-| `PIXIV_OUTPUT_DIR` | 可选 | 下载文件的保存根目录，默认 `./downloads`。支持相对路径（相对于 `config.js` 所在目录）和绝对路径，Windows/Linux/Termux 写法见文件内注释。 |
-| `PIXIV_CONCURRENCY` | 可选 | 最大并发下载数，默认 `5`。账号较新/无 Premium 建议调低到 2~3，避免被限流或封禁。 |
+| `PIXIV_REFRESH_TOKEN` | **推荐（与 Cookie 二选一）** | Pixiv OAuth2 Refresh Token，优先用于 App API 通道且长期有效。建议在电脑端运行 `npm run login` 配合浏览器 F12（Network 勾选 Preserve log 搜 `callback` 复制 `code`）一次性获取，或使用开源第三方客户端（如 PixEz 的「导出 Token」）获取一次后粘入手机。 |
+| `PIXIV_COOKIE` | **备用（与 Refresh Token 二选一）** | Pixiv 登录后的完整 Cookie 字符串，或**仅填约 40 位的 `PHPSESSID` 值**（脚本会自动补全为 `PHPSESSID=...`，并自动清理误粘的 `Cookie:` 前缀、换行和零宽字符）。当 `PIXIV_REFRESH_TOKEN` 未配置或失效时自动降级使用。**切勿将真实凭证提交到 Git**。 |
+| `PIXIV_PROXY` | 视网络环境而定 | 见「一、网络环境」。中国大陆网络环境下通常必填；若在 `.env.local` 中显式留空 `PIXIV_PROXY=` 则强制直连，不回退系统 `HTTP_PROXY`/`HTTPS_PROXY`。 |
+| `PIXIV_OUTPUT_DIR` | 可选 | 下载文件的保存根目录，默认 `./downloads`。支持相对路径和绝对路径。 |
+| `PIXIV_CONCURRENCY` | 可选 | 最大并发下载数，默认 `2`。建议 2~6，账号较新/无 Premium 建议调低避免 429。 |
 | `PIXIV_MAX_RETRY` | 可选 | 请求/下载失败后的最大重试次数，默认 `3`。 |
 | `PIXIV_RETRY_DELAY` | 可选 | 触发 429 限流后的重试等待时间（毫秒），默认 `15000`。 |
-| `PORT` | 可选 | `npm run server` 监听的端口，默认 `3000`。 |
-| `API_TOKEN` | 可选 | `npm run server` 的接口鉴权 Token，留空则不校验，仅建议本地/内网使用。 |
+| `PORT` | 可选 | `npm run server` / `npm run web-setup` 监听端口，默认 `3000`。 |
+| `API_TOKEN` | 可选 | `npm run server` 的接口鉴权 Token。留空时 `/download` 不校验，且 `/setup`、`/auth/test` 仅允许本机回环地址（`127.0.0.1`/`::1`）访问；设置后需通过 `Authorization: Bearer <API_TOKEN>` 鉴权。 |
 
 ### 三种配置方式（任选其一，优先级从高到低）
 
@@ -178,7 +177,16 @@ PROXY: process.env.PIXIV_PROXY || 'http://127.0.0.1:7890',
 
 **解决**：脚本已经用 `mkdir(..., { recursive: true })` 自动创建目录，一般无需手动创建；如果仍报错，检查 `OUTPUT_DIR` 盘符是否存在、路径是否被其他程序占用/只读。
 
-### 8. Termux（Android）下 `EACCES: permission denied` 或找不到 `/sdcard/...`
+### 8. Termux（Android）使用指南与避坑
+
+#### 1) 避免在 Termux 里直接粘贴超长 Cookie 失败
+Android Termux 终端直接粘贴数千字节的长 Cookie 容易被缓冲区截断或夹带换行/零宽字符，推荐以下任意一种方式：
+- **方式 A（最省心）**：在菜单选 `3. 网页配置凭证`（或运行 `npm run web-setup`），在手机浏览器或同 Wi-Fi 电脑浏览器打开终端打印的带一次性 PIN 链接，直接粘贴保存并可一键点击「测试当前凭证状态」。
+- **方式 B（只填 `PHPSESSID`）**：无需粘贴整串超长 Cookie，只粘贴约 40 位的 `PHPSESSID` 值即可（脚本自动补全为 `PHPSESSID=...`）。
+- **方式 C（`@clip` / `@file:`）**：在命令行向导输入 `@clip`（需安装 Termux:API 与 `pkg install termux-api`）直接读取 Android 剪贴板，或把内容放进文件后输入 `@file:/sdcard/Download/cookie.txt`。
+- **方式 D（彻底免 Cookie）**：用电脑运行 `npm run login`（或用 PixEz 导出 Token）拿到约 40 位的 `refresh_token`，粘进 Termux 一次即可长期自动续期；如手机浏览器直接走 `npm run login` 遇到自动跳转 Pixiv 官方 App 或卡在空白页，属于 Android 拦截 `pixiv://` 回调的已知限制，改用电脑浏览器 F12 或 PixEz 导出一次即可。
+
+#### 2) `EACCES: permission denied` 或找不到 `/sdcard/...`
 
 **原因**：Termux 默认没有访问手机公共存储（如 `/sdcard/Download`）的权限。
 
@@ -263,7 +271,12 @@ curl -X POST http://localhost:3000/download `
 curl http://localhost:3000/status/<返回的taskId>
 ```
 
-返回内容包含 `status`（`queued`/`running`/`done`/`error`）、`total`/`done`（已处理/总数）、完成后的 `success`/`failed`/`failedIds`。
+返回内容包含 `status`（`queued`/`running`/`done`/`error`）、`total`/`done`（已处理/总数）、完成后的 `success`/`failed`/`failedIds` 以及本次实际使用的通道 `authMode`（`'app'` 或 `'cookie'`）。
+
+**网页凭证配置与检测（内置于 `server.js`）**：
+- `GET /setup`：可视化凭证配置页（严格白名单，仅允许读写 `PIXIV_REFRESH_TOKEN`、`PIXIV_COOKIE`、`PIXIV_PROXY`）。
+- `GET /setup/status`、`POST /setup`、`POST /auth/test`：读取脱敏状态、热更新凭证与测试可用性。
+- 安全边界：若设置了 `API_TOKEN`，除静态壳页面 `GET /setup` 外一律需要 `Authorization: Bearer <API_TOKEN>`；若未设置 `API_TOKEN`，则上述配置与测试路由仅允许本机回环地址（`127.0.0.1` / `::1`）访问。
 
 ---
 
