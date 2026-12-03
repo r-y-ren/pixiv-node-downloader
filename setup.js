@@ -25,6 +25,7 @@ import {
   config,
   normalizeCookie,
   normalizeRefreshToken,
+  normalizeProxyUrl,
   hasRefreshToken,
   hasCookie,
   saveEnvConfig,
@@ -285,18 +286,28 @@ export async function runCredentialWizard(existingRl, deps = {}) {
   try {
     const { refreshToken, cookie } = await promptCredentials(rl, deps)
 
-    const proxyDisplay = config.PROXY || '直连（不使用代理）'
-    const proxyAnswer = (
-      await rl.question(
-        `\n代理地址（当前：${proxyDisplay}，回车保留，输入 clear 改为直连）: `
-      )
-    ).trim()
-
     let proxy = config.PROXY
-    if (isClearCommand(proxyAnswer)) {
-      proxy = ''
-    } else if (proxyAnswer) {
-      proxy = proxyAnswer
+    while (true) {
+      const proxyDisplay = proxy || '直连（不使用代理）'
+      const proxyAnswer = (
+        await rl.question(
+          `\n代理地址（当前：${proxyDisplay}，回车保留，输入 clear 改为直连）: `
+        )
+      ).trim()
+
+      if (!proxyAnswer) {
+        break
+      }
+      if (isClearCommand(proxyAnswer)) {
+        proxy = ''
+        break
+      }
+      try {
+        proxy = normalizeProxyUrl(proxyAnswer)
+        break
+      } catch (err) {
+        console.log(`⚠️  ${err.message}`)
+      }
     }
 
     const { overwrittenExternalKeys } = saveEnvConfig(
@@ -355,9 +366,17 @@ export async function runSetupWizard(existingRl, deps = {}) {
     let proxy = ''
     if (needProxyAnswer === 'y' || needProxyAnswer === 'yes') {
       const proxyDefault = config.PROXY || 'http://127.0.0.1:7890'
-      proxy =
-        (await rl.question(`请输入代理地址 [${proxyDefault}]: `)).trim() ||
-        proxyDefault
+      while (true) {
+        const rawProxy =
+          (await rl.question(`请输入代理地址 [${proxyDefault}]: `)).trim() ||
+          proxyDefault
+        try {
+          proxy = normalizeProxyUrl(rawProxy)
+          break
+        } catch (err) {
+          console.log(`⚠️  ${err.message}`)
+        }
+      }
     }
 
     // 3. 下载保存目录

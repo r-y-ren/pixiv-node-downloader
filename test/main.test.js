@@ -504,3 +504,92 @@ test('exported fetchArtworkList() and getOriginalUrls() support both App API and
     box.cleanup()
   }
 })
+
+test('App API HTTP 400 OAuth JSON error triggers forced refresh once and falls back to Cookie if still rejected', async () => {
+  const snap = snapshotEnv()
+  const box = createTestSandbox()
+  try {
+    for (const k of ENV_KEYS) delete process.env[k]
+    process.env.PIXIV_ENV_FILE = box.envPath
+    saveEnvConfig(
+      {
+        PIXIV_REFRESH_TOKEN: 'rt_http400_oauth',
+        PIXIV_COOKIE: 'PHPSESSID=12345678_abcdef0123456789',
+        PIXIV_OUTPUT_DIR: box.outputDir,
+        PIXIV_MAX_RETRY: 1,
+        PIXIV_RETRY_DELAY: 10,
+      },
+      { envFilePath: box.envPath }
+    )
+    resetTokenCache()
+
+    // Case A: First HTTP 400 OAuth error recovers after forced refresh
+    let oauthCalls = 0
+    let appCalls = 0
+    const recoverFetch = async (url) => {
+      if (url.startsWith('https://oauth.secure.pixiv.net/auth/token')) {
+        oauthCalls++
+        return makeJsonResponse(200, {
+          access_token: `acc_400_${oauthCalls}`,
+          refresh_token: 'rt_http400_oauth',
+          expires_in: 3600,
+        })
+      }
+      if (url.includes('/v1/user/illusts') && url.includes('type=illust')) {
+        appCalls++
+        if (appCalls === 1) {
+          return makeJsonResponse(400, {
+            error: {
+              message:
+                'Error occurred at the OAuth process. Please check your Access Token to fix this.',
+            },
+          })
+        }
+        return makeJsonResponse(200, { illusts: [], next_url: null })
+      }
+      if (url.includes('/v1/user/illusts') && url.includes('type=manga')) {
+        return makeJsonResponse(200, { illusts: [], next_url: null })
+      }
+      throw new Error(`unexpected url ${url}`)
+    }
+
+    const resA = await init('4001', { fetchImpl: recoverFetch })
+    assert.equal(resA.authMode, 'app')
+    assert.equal(oauthCalls, 2)
+
+    // Case B: Persistent HTTP 400 OAuth error falls back to Cookie web channel
+    resetTokenCache()
+    const fallbackFetch = async (url) => {
+      if (url.startsWith('https://oauth.secure.pixiv.net/auth/token')) {
+        return makeJsonResponse(200, {
+          access_token: 'acc_always_400',
+          refresh_token: 'rt_http400_oauth',
+          expires_in: 3600,
+        })
+      }
+      if (url.startsWith('https://app-api.pixiv.net/')) {
+        return makeJsonResponse(400, {
+          error: {
+            message:
+              'Error occurred at the OAuth process. Please check your Access Token to fix this.',
+          },
+        })
+      }
+      if (url === 'https://www.pixiv.net/ajax/user/4002/profile/all') {
+        return makeJsonResponse(200, {
+          error: false,
+          body: { illusts: {}, manga: {} },
+        })
+      }
+      throw new Error(`unexpected url ${url}`)
+    }
+
+    const resB = await init('4002', { fetchImpl: fallbackFetch })
+    assert.equal(resB.authMode, 'cookie')
+  } finally {
+    resetTokenCache()
+    restoreEnv(snap)
+    reloadConfig()
+    box.cleanup()
+  }
+})

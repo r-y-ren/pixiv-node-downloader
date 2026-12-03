@@ -251,3 +251,55 @@ test('external env provenance tracking warns on override and gates isRefreshToke
     iso.cleanup()
   }
 })
+
+test('invalid PIXIV_PROXY is rejected before writing .env.local and malformed .env.local does not crash startup', () => {
+  const snap = snapshotEnv()
+  const iso = createIsolatedEnv()
+  try {
+    for (const key of TRACKED_ENV_KEYS) delete process.env[key]
+    process.env.PIXIV_ENV_FILE = iso.envPath
+    saveEnvConfig(
+      { PIXIV_COOKIE: '12345678_abcdef0123456789xyz', PIXIV_PROXY: 'http://127.0.0.1:7890' },
+      { envFilePath: iso.envPath }
+    )
+    const beforeDisk = readFileSync(iso.envPath, 'utf-8')
+
+    // Missing scheme must fail BEFORE mutating .env.local
+    assert.throws(
+      () => saveEnvConfig({ PIXIV_PROXY: '127.0.0.1:7890' }, { envFilePath: iso.envPath }),
+      /代理地址|协议/
+    )
+    assert.equal(readFileSync(iso.envPath, 'utf-8'), beforeDisk)
+    assert.equal(config.PROXY, 'http://127.0.0.1:7890')
+
+    // Manually corrupted .env.local must NOT crash module import at startup
+    writeFileSync(
+      iso.envPath,
+      'PIXIV_COOKIE=PHPSESSID=12345678_abcdef0123456789\nPIXIV_PROXY=not-a-valid-url\n',
+      'utf-8'
+    )
+    const out = execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import assert from 'node:assert/strict'; import { config } from './config.js'; assert.equal(config.PROXY, ''); console.log('SURVIVED_BAD_PROXY');`,
+      ],
+      {
+        cwd: repoRoot,
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          PIXIV_ENV_FILE: iso.envPath,
+        },
+        encoding: 'utf-8',
+      }
+    )
+    assert.match(out, /SURVIVED_BAD_PROXY/)
+  } finally {
+    restoreEnv(snap)
+    applyProxyDispatcher('')
+    reloadConfig()
+    iso.cleanup()
+  }
+})

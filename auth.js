@@ -260,6 +260,7 @@ function persistRotatedRefreshToken(newRefreshToken) {
       return
     } catch (err) {
       config.REFRESH_TOKEN = newRefreshToken
+      process.env.PIXIV_REFRESH_TOKEN = newRefreshToken
       console.warn(
         `[鉴权] Pixiv 返回了新的 Refresh Token，但写回 .env.local 失败（已在内存中生效）：${err.message}`
       )
@@ -268,6 +269,7 @@ function persistRotatedRefreshToken(newRefreshToken) {
   }
 
   config.REFRESH_TOKEN = newRefreshToken
+  process.env.PIXIV_REFRESH_TOKEN = newRefreshToken
   console.warn(
     '[鉴权] Pixiv 返回了新的 Refresh Token；当前由外部环境变量提供，已仅在内存中更新，未创建 .env.local，请按需同步更新外部环境变量。'
   )

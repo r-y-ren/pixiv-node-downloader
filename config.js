@@ -120,6 +120,39 @@ export function normalizeRefreshToken(raw) {
   return value
 }
 
+const ALLOWED_PROXY_PROTOCOLS = new Set(['http:', 'https:', 'socks5:', 'socks:'])
+
+/**
+ * 清洗并校验代理地址（空字符串表示直连；非空必须为带协议前缀的合法 URL）
+ */
+export function normalizeProxyUrl(raw) {
+  if (raw === undefined || raw === null) return ''
+  let value = String(raw)
+    .replace(ZERO_WIDTH_RE, '')
+    .replace(/[\r\n]+/g, '')
+    .trim()
+
+  value = stripOuterQuotes(value).trim()
+  if (!value) return ''
+
+  let parsed
+  try {
+    parsed = new URL(value)
+  } catch {
+    throw new Error(
+      '代理地址格式不合法，请包含完整协议前缀（例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080）'
+    )
+  }
+
+  if (!ALLOWED_PROXY_PROTOCOLS.has(parsed.protocol)) {
+    throw new Error(
+      '代理地址仅支持 http://、https:// 或 socks5:// 协议（例如 http://127.0.0.1:7890）'
+    )
+  }
+
+  return value
+}
+
 /** 解析 .env.local 文件内容为有序键值对 Map */
 function parseEnvFile(envPath) {
   const entries = new Map()
@@ -266,19 +299,25 @@ export function reloadConfig({ envFilePath } = {}) {
   config.REFERER = 'https://www.pixiv.net/'
 
   // 区分 PIXIV_PROXY 显式置空（强制直连）与未定义（回退 HTTPS_PROXY/HTTP_PROXY）
-  if (process.env.PIXIV_PROXY !== undefined) {
-    config.PROXY = String(process.env.PIXIV_PROXY).trim()
-  } else {
-    config.PROXY = (
-      process.env.HTTPS_PROXY ||
-      process.env.https_proxy ||
-      process.env.HTTP_PROXY ||
-      process.env.http_proxy ||
-      ''
-    ).trim()
-  }
+  const rawProxy =
+    process.env.PIXIV_PROXY !== undefined
+      ? String(process.env.PIXIV_PROXY)
+      : process.env.HTTPS_PROXY ||
+        process.env.https_proxy ||
+        process.env.HTTP_PROXY ||
+        process.env.http_proxy ||
+        ''
 
-  applyProxyDispatcher(config.PROXY)
+  try {
+    config.PROXY = normalizeProxyUrl(rawProxy)
+    applyProxyDispatcher(config.PROXY)
+  } catch (err) {
+    console.warn(
+      `[代理] 检测到无效代理地址，已暂切回直连模式以免阻塞启动（请重新配置 PROXY）：${err.message}`
+    )
+    config.PROXY = ''
+    applyProxyDispatcher('')
+  }
   return config
 }
 
@@ -306,6 +345,8 @@ export function saveEnvConfig(partialUpdates = {}, { envFilePath } = {}) {
   const existing = parseEnvFile(envPath)
   const overwrittenExternalKeys = []
 
+  // 先全量清洗与校验，确保任何格式错误都在写入 .env.local 之前抛出（原子防损坏）
+  const preparedEntries = []
   for (const [key, rawValue] of Object.entries(partialUpdates)) {
     if (rawValue === undefined) continue
 
@@ -318,8 +359,14 @@ export function saveEnvConfig(partialUpdates = {}, { envFilePath } = {}) {
       normalized = normalizeCookie(normalized)
     } else if (key === 'PIXIV_REFRESH_TOKEN') {
       normalized = normalizeRefreshToken(normalized)
+    } else if (key === 'PIXIV_PROXY') {
+      normalized = normalizeProxyUrl(normalized)
     }
 
+    preparedEntries.push([key, normalized])
+  }
+
+  for (const [key, normalized] of preparedEntries) {
     existing.set(key, normalized)
     localEnvKeys.add(key)
     locallyOverriddenKeys.add(key)

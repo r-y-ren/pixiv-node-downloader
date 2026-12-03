@@ -234,3 +234,30 @@ test('runCredentialWizard supports @login PKCE flow and preserves existing CONCU
     box.cleanup()
   }
 })
+
+test('setup wizard re-prompts on invalid proxy URL instead of writing corrupted .env.local', async () => {
+  const snap = snapshotEnv()
+  const box = createIsolatedEnv()
+  try {
+    for (const k of ENV_KEYS) delete process.env[k]
+    process.env.PIXIV_ENV_FILE = box.envPath
+    saveEnvConfig(
+      { PIXIV_COOKIE: 'PHPSESSID=12345678_abcdef0123456789', PIXIV_PROXY: '' },
+      { envFilePath: box.envPath }
+    )
+
+    const rl = createMockRl([
+      '', // keep refresh_token empty
+      '', // keep existing cookie
+      '127.0.0.1:7890', // invalid proxy (missing http://) -> re-prompt
+      'http://127.0.0.1:7890', // valid proxy
+    ])
+    const res = await runCredentialWizard(rl, { envFilePath: box.envPath })
+    assert.equal(res.proxy, 'http://127.0.0.1:7890')
+    assert.equal(config.PROXY, 'http://127.0.0.1:7890')
+  } finally {
+    restoreEnv(snap)
+    reloadConfig()
+    box.cleanup()
+  }
+})

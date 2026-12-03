@@ -23,6 +23,7 @@ import {
   hasCookie,
   normalizeCookie,
   normalizeRefreshToken,
+  normalizeProxyUrl,
   saveEnvConfig,
 } from './config.js'
 import { checkAuthStatus } from './auth.js'
@@ -146,20 +147,6 @@ function getMaskedSummary() {
     cookieMasked: maskValue(config.COOKIE),
     proxy: config.PROXY || '',
   }
-}
-
-function validateProxyUrl(proxy) {
-  if (!proxy) return ''
-  let parsed
-  try {
-    parsed = new URL(proxy)
-  } catch {
-    throw new Error('代理地址格式不合法，示例：http://127.0.0.1:7890')
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('代理地址仅支持 http:// 或 https:// 协议')
-  }
-  return proxy
 }
 
 function escapeHtml(str) {
@@ -477,7 +464,7 @@ export function createWebSetupHandler({
           typeof body.PIXIV_PROXY === 'string' &&
           body.PIXIV_PROXY.trim() !== ''
         ) {
-          updates.PIXIV_PROXY = validateProxyUrl(body.PIXIV_PROXY.trim())
+          updates.PIXIV_PROXY = normalizeProxyUrl(body.PIXIV_PROXY)
         }
       } catch (err) {
         sendJson(res, 400, { error: err.message })

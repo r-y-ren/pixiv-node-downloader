@@ -250,6 +250,59 @@ test('token rotation does NOT create .env.local when PIXIV_REFRESH_TOKEN comes o
   }
 })
 
+test('rotated refresh_token in external-env mode survives subsequent reloadConfig and saveEnvConfig of unrelated keys', () => {
+  const iso = createIsolatedEnv()
+  try {
+    const script = `
+      import assert from 'node:assert/strict';
+      import { readFileSync } from 'node:fs';
+      import { config, reloadConfig, saveEnvConfig, isRefreshTokenManagedByLocalEnv } from './config.js';
+      import { getAccessToken } from './auth.js';
+
+      const mockFetch = async () => ({
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            access_token: 'acc_ext_v2',
+            refresh_token: 'rt_ext_rotated_v2',
+            expires_in: 3600,
+          };
+        },
+      });
+
+      await getAccessToken({ fetchImpl: mockFetch });
+      assert.equal(config.REFRESH_TOKEN, 'rt_ext_rotated_v2');
+      assert.equal(isRefreshTokenManagedByLocalEnv(), false);
+
+      // Subsequent reloadConfig() must NOT revert config.REFRESH_TOKEN to rt_ext_old
+      reloadConfig();
+      assert.equal(config.REFRESH_TOKEN, 'rt_ext_rotated_v2');
+
+      // Saving an unrelated key (PIXIV_PROXY) must NOT revert config.REFRESH_TOKEN or persist rotated token to disk
+      saveEnvConfig({ PIXIV_PROXY: '' });
+      assert.equal(config.REFRESH_TOKEN, 'rt_ext_rotated_v2');
+      assert.equal(isRefreshTokenManagedByLocalEnv(), false);
+      const envContent = readFileSync(process.env.PIXIV_ENV_FILE, 'utf-8');
+      assert.equal(envContent.includes('rt_ext_rotated_v2'), false);
+      console.log('ROTATE_SURVIVES_RELOAD_OK');
+    `
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: repoRoot,
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        PIXIV_ENV_FILE: iso.envPath,
+        PIXIV_REFRESH_TOKEN: 'rt_ext_old',
+      },
+      encoding: 'utf-8',
+    })
+    assert.match(out, /ROTATE_SURVIVES_RELOAD_OK/)
+  } finally {
+    iso.cleanup()
+  }
+})
+
 test('resolveAuthMode falls back to cookie on authError, but rethrows network/429 errors without falling back', async () => {
   const snap = snapshotEnv()
   const iso = createIsolatedEnv()

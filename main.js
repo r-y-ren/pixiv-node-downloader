@@ -136,11 +136,13 @@ async function requestAppJson(
     throw new Error(`App API 请求被限流（429），已达最大重试次数：${url}`)
   }
 
-  if (!response.ok) {
-    throw new Error(`App API 请求失败 HTTP ${response.status}：${url}`)
+  let data = null
+  try {
+    data = await response.json()
+  } catch {
+    data = null
   }
 
-  const data = await response.json()
   if (data?.error) {
     const msg =
       data.error.user_message ||
@@ -154,7 +156,16 @@ async function requestAppJson(
       }
       throw createAuthError(`App API 鉴权错误：${msg}（${url}）`)
     }
+    if (!response.ok) {
+      throw new Error(
+        `App API 请求失败 HTTP ${response.status}（${msg}）：${url}`
+      )
+    }
     throw new Error(`App API 返回错误：${msg}（${url}）`)
+  }
+
+  if (!response.ok) {
+    throw new Error(`App API 请求失败 HTTP ${response.status}：${url}`)
   }
 
   return data
