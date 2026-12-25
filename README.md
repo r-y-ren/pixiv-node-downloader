@@ -7,6 +7,8 @@
 
 轻量、极简依赖的 **Pixiv 画师作品批量下载工具**（Node.js）。支持 **Refresh Token（Pixiv App API）优先 + Cookie（网页版接口）自动降级** 双凭证架构，开箱即用，针对 **Windows / Linux / Android Termux** 以及 **iOS 快捷指令远程调用** 进行了深度适配。
 
+> Lightweight, minimal-dependency **Pixiv artist batch downloader** for Node.js (`undici` only). Supports **Refresh Token (App API) + Cookie (Web API) automatic fallback**, one-time-PIN WebUI setup for Android Termux, and remote calls via iOS Shortcuts.
+
 ---
 
 ## 核心特性
